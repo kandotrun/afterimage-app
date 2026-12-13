@@ -55,6 +55,23 @@ describe("Qwen daily summaries", () => {
     expect(result.summary).not.toMatch(/^[「『\"']|[」』\"']$/);
   });
 
+  it("removes a provider label inside quotes while preserving quotes in the summary", async () => {
+    const result = await generateDailySummary(
+      bindings,
+      [{
+        capturedAt: "2026-07-27T01:00:00.000Z",
+        transcript: "図書館で読書",
+        visualSummary: null,
+        visualSegments: [],
+      }],
+      async () => Response.json({
+        choices: [{ message: { content: "「要約：図書館で『星』を読んだ」" } }],
+      }),
+    );
+
+    expect(result.summary).toBe("図書館で『星』を読んだ");
+  });
+
   it("fails closed without sending transcripts when the subscription token is unavailable", async () => {
     const fetcher = vi.fn<typeof fetch>();
 
