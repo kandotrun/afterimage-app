@@ -5,7 +5,7 @@
     "moduleResolution": "Bundler",
     "lib": ["ES2024", "WebWorker"],
     "types": [
-      "@cloudflare/vitest-pool-workers/types",
+      "@cloudflare/vitest-plugin/types",
       "node"
     ],
     "strict": true,

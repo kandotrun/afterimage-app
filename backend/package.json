@@ -12,16 +12,16 @@
     "seed:dev": "node scripts/seed-dev.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
-    "hono": "4.13.5",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "4.13.26",
     "jose": "6.2.4",
-    "zod": "4.4.3"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "0.21.3",
+    "@cloudflare/vitest-plugin": "1.11.3",
     "@types/node": "24.13.3",
     "typescript": "7.0.2",
-    "vitest": "4.1.11",
-    "wrangler": "4.123.0"
+    "vitest": "4.1.12",
+    "wrangler": "4.173.1"
   }
 }

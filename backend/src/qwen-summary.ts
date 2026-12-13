@@ -37,19 +37,20 @@ function configuredEndpoint(bindings: QwenSummaryBindings): URL {
 }
 
 function normalizeSummary(value: string): string {
+  const label = /^(?:要約|まとめ)\s*[:：]\s*/u;
   let summary = value
     .trim()
     .replace(/^```(?:text|markdown)?\s*/i, "")
     .replace(/\s*```$/, "")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s{2,}/g, " ")
-    .replace(/^(?:要約|まとめ)\s*[:：]\s*/u, "")
+    .replace(label, "")
     .trim();
 
   const wrappers: Array<[string, string]> = [["「", "」"], ["『", "』"], ['"', '"'], ["'", "'"]];
   for (const [opening, closing] of wrappers) {
     if (summary.startsWith(opening) && summary.endsWith(closing)) {
-      summary = summary.slice(opening.length, -closing.length).trim();
+      summary = summary.slice(opening.length, -closing.length).trim().replace(label, "");
       break;
     }
   }
