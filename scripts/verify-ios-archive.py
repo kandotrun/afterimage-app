@@ -117,7 +117,7 @@ def verify_bundle(
         raise VerificationError(
             f"AfterimageBuildCommitが期待値と一致しません: {bundle.name}: {embedded_commit}"
         )
-    if family != [1]:
+    if family != [1] or type(family[0]) is not int:
         raise VerificationError(
             f"UIDeviceFamilyは[1]である必要があります: {bundle.name}: {family}"
         )

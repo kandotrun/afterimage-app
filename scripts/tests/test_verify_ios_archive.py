@@ -107,6 +107,18 @@ class VerifyIOSArchiveTests(unittest.TestCase):
         self.assertIn("AfterimageBuildCommit", result.stderr)
         self.assertFalse(report.exists())
 
+    def test_device_family_requires_an_integer_in_the_plist(self):
+        for value in (True, 1.0):
+            with self.subTest(value=value):
+                temporary, archive, report = self.make_archive(device_family=[value])
+                self.addCleanup(temporary.cleanup)
+
+                result = self.run_verifier(archive, report)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("UIDeviceFamily", result.stderr)
+                self.assertFalse(report.exists())
+
     def test_ipad_family_is_rejected(self):
         temporary, archive, report = self.make_archive(device_family=[1, 2])
         self.addCleanup(temporary.cleanup)
