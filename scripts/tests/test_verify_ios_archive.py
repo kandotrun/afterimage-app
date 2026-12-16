@@ -129,6 +129,20 @@ class VerifyIOSArchiveTests(unittest.TestCase):
         self.assertIn("UIDeviceFamily", result.stderr)
         self.assertFalse(report.exists())
 
+    def test_changed_tracking_declaration_is_rejected(self):
+        temporary, archive, report = self.make_archive()
+        self.addCleanup(temporary.cleanup)
+        manifest = archive / "Products/Applications/afterimage.app/PrivacyInfo.xcprivacy"
+        privacy = plistlib.loads(manifest.read_bytes())
+        privacy["NSPrivacyTracking"] = not privacy["NSPrivacyTracking"]
+        manifest.write_bytes(plistlib.dumps(privacy))
+
+        result = self.run_verifier(archive, report)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PrivacyInfo.xcprivacy", result.stderr)
+        self.assertFalse(report.exists())
+
     def test_missing_privacy_manifest_is_rejected(self):
         temporary, archive, report = self.make_archive(include_privacy=False)
         self.addCleanup(temporary.cleanup)
