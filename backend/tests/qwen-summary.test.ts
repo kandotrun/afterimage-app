@@ -72,6 +72,73 @@ describe("Qwen daily summaries", () => {
     expect(result.summary).toBe("図書館で『星』を読んだ");
   });
 
+  it("preserves multiple separate quoted phrases without stripping outer brackets", async () => {
+    const result = await generateDailySummary(
+      bindings,
+      [{
+        capturedAt: "2026-07-27T01:00:00.000Z",
+        transcript: "朝食と散歩",
+        visualSummary: null,
+        visualSegments: [],
+      }],
+      async () => Response.json({
+        choices: [{ message: { content: "「朝食」と「散歩」" } }],
+      }),
+    );
+
+    expect(result.summary).toBe("「朝食」と「散歩」");
+  });
+
+  it("rejects summary endpoints with query strings, credentials, custom ports, or invalid URLs", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const invalidUrls = [
+      "not-a-url",
+      "https://user:pass@token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+      "https://token-plan.ap-southeast-1.maas.aliyuncs.com:8443/compatible-mode/v1",
+      "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1?foo=bar",
+      "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1#frag",
+    ];
+
+    for (const url of invalidUrls) {
+      await expect(generateDailySummary(
+        { ...bindings, QWENCLOUD_SUMMARY_BASE_URL: url },
+        [{
+          capturedAt: "2026-07-27T01:00:00.000Z",
+          transcript: "test",
+          visualSummary: null,
+          visualSegments: [],
+        }],
+        fetcher,
+      )).rejects.toThrow("Qwen summary endpoint is invalid");
+    }
+
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the default endpoint when QWENCLOUD_SUMMARY_BASE_URL is whitespace", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      expect(String(input)).toBe("https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions");
+      return Response.json({
+        model: "qwen3.8-max-preview",
+        choices: [{ message: { content: "午前に散歩した。" } }],
+      });
+    });
+
+    const result = await generateDailySummary(
+      { ...bindings, QWENCLOUD_SUMMARY_BASE_URL: "   " },
+      [{
+        capturedAt: "2026-07-27T01:00:00.000Z",
+        transcript: "散歩",
+        visualSummary: null,
+        visualSegments: [],
+      }],
+      fetcher,
+    );
+
+    expect(result.summary).toBe("午前に散歩した。");
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("fails closed without sending transcripts when the subscription token is unavailable", async () => {
     const fetcher = vi.fn<typeof fetch>();
 
