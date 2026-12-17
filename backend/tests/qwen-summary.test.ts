@@ -139,6 +139,32 @@ describe("Qwen daily summaries", () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  it("keeps the allowlisted origin even if the configured path begins with double slashes", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = input instanceof URL ? input : new URL(String(input));
+      expect(url.origin).toBe("https://token-plan.ap-southeast-1.maas.aliyuncs.com");
+      expect(url.pathname).toBe("//evil.example/v1/chat/completions");
+      return Response.json({
+        model: "qwen3.8-max-preview",
+        choices: [{ message: { content: "午前に散歩した。" } }],
+      });
+    });
+
+    const result = await generateDailySummary(
+      { ...bindings, QWENCLOUD_SUMMARY_BASE_URL: "https://token-plan.ap-southeast-1.maas.aliyuncs.com//evil.example/v1/" },
+      [{
+        capturedAt: "2026-07-27T01:00:00.000Z",
+        transcript: "散歩",
+        visualSummary: null,
+        visualSegments: [],
+      }],
+      fetcher,
+    );
+
+    expect(result.summary).toBe("午前に散歩した。");
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("fails closed without sending transcripts when the subscription token is unavailable", async () => {
     const fetcher = vi.fn<typeof fetch>();
 

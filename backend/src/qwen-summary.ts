@@ -47,7 +47,8 @@ function configuredEndpoint(bindings: QwenSummaryBindings): URL {
     throw new Error("Qwen summary endpoint is invalid");
   }
   const normalizedPath = baseUrl.pathname.replace(/\/+$/, "");
-  return new URL(`${normalizedPath}/chat/completions`, baseUrl.origin);
+  baseUrl.pathname = `${normalizedPath}/chat/completions`;
+  return baseUrl;
 }
 
 function isSingleOuterWrapper(text: string, opening: string, closing: string): boolean {
