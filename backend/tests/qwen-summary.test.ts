@@ -93,6 +93,9 @@ describe("Qwen daily summaries", () => {
     const fetcher = vi.fn<typeof fetch>();
     const invalidUrls = [
       "not-a-url",
+      "http://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+      "https://token-plan.ap-southeast-1.maas.aliyuncs.com.example.org/compatible-mode/v1",
+      "https://token-plan.ap-southeast-1.maas.aliyuncs.com@example.org/compatible-mode/v1",
       "https://user:pass@token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
       "https://token-plan.ap-southeast-1.maas.aliyuncs.com:8443/compatible-mode/v1",
       "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1?foo=bar",
