@@ -119,6 +119,24 @@ class VerifyIOSArchiveTests(unittest.TestCase):
                 self.assertIn("UIDeviceFamily", result.stderr)
                 self.assertFalse(report.exists())
 
+    def test_widget_device_family_is_checked_independently_of_the_app(self):
+        for value in (True, 1.0):
+            with self.subTest(value=value):
+                temporary, archive, report = self.make_archive()
+                self.addCleanup(temporary.cleanup)
+                widget = archive / "Products/Applications/afterimage.app/PlugIns/AfterimageUploadWidget.appex"
+                plist = widget / "Info.plist"
+                info = plistlib.loads(plist.read_bytes())
+                info["UIDeviceFamily"] = [value]
+                plist.write_bytes(plistlib.dumps(info))
+
+                result = self.run_verifier(archive, report)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("UIDeviceFamily", result.stderr)
+                self.assertIn(widget.name, result.stderr)
+                self.assertFalse(report.exists())
+
     def test_ipad_family_is_rejected(self):
         temporary, archive, report = self.make_archive(device_family=[1, 2])
         self.addCleanup(temporary.cleanup)
