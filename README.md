@@ -175,6 +175,14 @@ vulnerabilities privately as described in [`SECURITY.md`](SECURITY.md), and
 never attach real lifelog media, credentials, account identifiers, or provider
 payloads to a public issue.
 
+## Feedback & Feature Requests
+
+Both humans and AI agents can submit bug reports or feature requests through the unified intake (please do not include personal data, secrets, or credentials):
+
+- Guide & API spec: https://kan.2-38.com/en/feedback
+- Agent skill: https://kan.2-38.com/SKILL.md
+- Public MCP: `https://kan.2-38.com/mcp` (`get_feedback_challenge` → `submit_feedback` with `project: "kandotrun/afterimage-app"`)
+
 ## License
 
 MIT. See [`LICENSE`](LICENSE). Third-party components and external model/runtime
