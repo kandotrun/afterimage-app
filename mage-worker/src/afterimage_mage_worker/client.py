@@ -1,5 +1,6 @@
 import json
-from http.client import HTTPMessage
+from contextlib import suppress
+from http.client import HTTPException, HTTPMessage
 from pathlib import Path
 import re
 from typing import BinaryIO, Iterator, Protocol
@@ -44,8 +45,8 @@ def _open(request: Request, *, timeout: float) -> object:
 
 
 def _https_origin(url: str) -> tuple[str, str, int]:
-    parsed = urlparse(url)
     try:
+        parsed = urlparse(url)
         port = parsed.port
     except ValueError:
         raise ValueError("url_origin_invalid") from None
@@ -75,10 +76,19 @@ class WorkerClient:
         timeout: float = 60,
         opener: Opener = _open,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = base_url.strip().rstrip("/")
+        if (
+            not self._base_url
+            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in self._base_url)
+            or any(ch in self._base_url for ch in ("?", "#", ";"))
+        ):
+            raise ValueError("api_base_url_invalid")
         try:
+            parsed_base = urlparse(self._base_url)
             self._api_origin = _https_origin(self._base_url)
         except ValueError:
+            raise ValueError("api_base_url_invalid") from None
+        if parsed_base.params or parsed_base.query or parsed_base.fragment:
             raise ValueError("api_base_url_invalid")
         self._token = token_path.read_text().strip()
         if not re.fullmatch(r"aft_worker_[A-Za-z0-9_-]{43}", self._token):
@@ -171,26 +181,32 @@ class WorkerClient:
             raise APIError("download_origin_invalid")
         request = Request(lease.media.url, headers={"User-Agent": _USER_AGENT}, method="GET")
         written = 0
+        partial_output = False
         try:
             response = self._opener(request, timeout=self._timeout)
-            with response, destination.open("wb") as output:
-                while True:
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    written += len(chunk)
-                    if written > lease.asset.byte_size:
-                        raise APIError("size_mismatch")
-                    output.write(chunk)
-        except APIError:
-            raise
+            with response:
+                with destination.open("wb") as output:
+                    partial_output = True
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > lease.asset.byte_size:
+                            raise APIError("size_mismatch")
+                        output.write(chunk)
+            if written != lease.asset.byte_size:
+                raise APIError("size_mismatch")
+            partial_output = False
         except HTTPError as error:
             error.close()
             raise APIError("download_failed") from None
-        except (URLError, TimeoutError, OSError):
+        except (HTTPException, URLError, TimeoutError, OSError):
             raise APIError("download_failed") from None
-        if written != lease.asset.byte_size:
-            raise APIError("size_mismatch")
+        finally:
+            if partial_output:
+                with suppress(OSError):
+                    destination.unlink(missing_ok=True)
 
     def submit_analysis(self, lease: JobLease, result: AnalysisResult) -> None:
         if lease.analysis is None:
