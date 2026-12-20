@@ -75,10 +75,19 @@ class WorkerClient:
         timeout: float = 60,
         opener: Opener = _open,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = base_url.strip().rstrip("/")
+        if (
+            not self._base_url
+            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in self._base_url)
+            or any(ch in self._base_url for ch in ("?", "#", ";"))
+        ):
+            raise ValueError("api_base_url_invalid")
+        parsed_base = urlparse(self._base_url)
         try:
             self._api_origin = _https_origin(self._base_url)
         except ValueError:
+            raise ValueError("api_base_url_invalid") from None
+        if parsed_base.params or parsed_base.query or parsed_base.fragment:
             raise ValueError("api_base_url_invalid")
         self._token = token_path.read_text().strip()
         if not re.fullmatch(r"aft_worker_[A-Za-z0-9_-]{43}", self._token):
@@ -171,25 +180,35 @@ class WorkerClient:
             raise APIError("download_origin_invalid")
         request = Request(lease.media.url, headers={"User-Agent": _USER_AGENT}, method="GET")
         written = 0
+        opened_output = False
         try:
             response = self._opener(request, timeout=self._timeout)
-            with response, destination.open("wb") as output:
-                while True:
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    written += len(chunk)
-                    if written > lease.asset.byte_size:
-                        raise APIError("size_mismatch")
-                    output.write(chunk)
+            with response:
+                with destination.open("wb") as output:
+                    opened_output = True
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > lease.asset.byte_size:
+                            raise APIError("size_mismatch")
+                        output.write(chunk)
         except APIError:
+            if opened_output:
+                destination.unlink(missing_ok=True)
             raise
         except HTTPError as error:
             error.close()
+            if opened_output:
+                destination.unlink(missing_ok=True)
             raise APIError("download_failed") from None
         except (URLError, TimeoutError, OSError):
+            if opened_output:
+                destination.unlink(missing_ok=True)
             raise APIError("download_failed") from None
         if written != lease.asset.byte_size:
+            destination.unlink(missing_ok=True)
             raise APIError("size_mismatch")
 
     def submit_analysis(self, lease: JobLease, result: AnalysisResult) -> None:

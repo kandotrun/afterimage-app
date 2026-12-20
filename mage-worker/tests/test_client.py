@@ -138,3 +138,94 @@ def test_derivative_upload_streams_bounded_chunks(tmp_path: Path) -> None:
     client.upload_derivative(lease, derivative, "video/mp4")
     assert sum(chunk_sizes) == derivative.stat().st_size
     assert max(chunk_sizes) <= 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://afterimage.example?foo=bar",
+        "https://afterimage.example?",
+        "https://afterimage.example#fragment",
+        "https://afterimage.example#",
+        "https://afterimage.example;param=1",
+        "https://afterimage.example/api?foo=bar",
+        "https://afterimage.example/api#frag",
+        "https://afterimage.example /v1",
+        "https://afterimage.example\r\n/api",
+    ],
+)
+def test_client_rejects_base_url_with_query_fragment_params_or_control_chars(
+    tmp_path: Path,
+    base_url: str,
+) -> None:
+    token_path = tmp_path / "token"
+    token_path.write_text(f"aft_worker_{'w' * 43}")
+    with pytest.raises(ValueError, match="api_base_url_invalid"):
+        WorkerClient(base_url, token_path)
+
+
+def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path: Path) -> None:
+    token_path = tmp_path / "token"
+    token_path.write_text(f"aft_worker_{'w' * 43}")
+    lease = WorkerClient.parse_lease_payload(lease_payload())
+
+    # 1. Under-sized body (4 bytes vs declared 5)
+    under_dest = tmp_path / "under.mov"
+    client_under = WorkerClient(
+        "https://afterimage.example",
+        token_path,
+        opener=lambda _req, *, timeout: Response(b"four"),
+    )
+    with pytest.raises(APIError, match="size_mismatch"):
+        client_under.download(lease, under_dest)
+    assert not under_dest.exists()
+
+    # 2. Over-sized body (6 bytes vs declared 5)
+    over_dest = tmp_path / "over.mov"
+    client_over = WorkerClient(
+        "https://afterimage.example",
+        token_path,
+        opener=lambda _req, *, timeout: Response(b"six!!!"),
+    )
+    with pytest.raises(APIError, match="size_mismatch"):
+        client_over.download(lease, over_dest)
+    assert not over_dest.exists()
+
+    # 3. Mid-stream read error after writing partial bytes
+    class BrokenStream:
+        def __init__(self) -> None:
+            self._calls = 0
+
+        def __enter__(self) -> "BrokenStream":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def read(self, _size: int) -> bytes:
+            self._calls += 1
+            if self._calls == 1:
+                return b"ab"
+            raise OSError("connection reset")
+
+    stream_dest = tmp_path / "broken.mov"
+    client_broken = WorkerClient(
+        "https://afterimage.example",
+        token_path,
+        opener=lambda _req, *, timeout: BrokenStream(),
+    )
+    with pytest.raises(APIError, match="download_failed"):
+        client_broken.download(lease, stream_dest)
+    assert not stream_dest.exists()
+
+    # 4. Pre-open HTTP failure preserves any pre-existing destination file
+    existing_dest = tmp_path / "existing.mov"
+    existing_dest.write_bytes(b"keep")
+
+    def fail_open(request: Request, *, timeout: float) -> Response:
+        raise HTTPError(request.full_url, 503, "unavailable", {}, None)
+
+    client_http_err = WorkerClient("https://afterimage.example", token_path, opener=fail_open)
+    with pytest.raises(APIError, match="download_failed"):
+        client_http_err.download(lease, existing_dest)
+    assert existing_dest.read_bytes() == b"keep"
