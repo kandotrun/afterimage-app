@@ -152,6 +152,7 @@ def test_derivative_upload_streams_bounded_chunks(tmp_path: Path) -> None:
         "https://afterimage.example/api#frag",
         "https://afterimage.example /v1",
         "https://afterimage.example\r\n/api",
+        "https://[",
     ],
 )
 def test_client_rejects_base_url_with_query_fragment_params_or_control_chars(
@@ -169,7 +170,6 @@ def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path
     token_path.write_text(f"aft_worker_{'w' * 43}")
     lease = WorkerClient.parse_lease_payload(lease_payload())
 
-    # 1. Under-sized body (4 bytes vs declared 5)
     under_dest = tmp_path / "under.mov"
     client_under = WorkerClient(
         "https://afterimage.example",
@@ -180,7 +180,6 @@ def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path
         client_under.download(lease, under_dest)
     assert not under_dest.exists()
 
-    # 2. Over-sized body (6 bytes vs declared 5)
     over_dest = tmp_path / "over.mov"
     client_over = WorkerClient(
         "https://afterimage.example",
@@ -191,7 +190,6 @@ def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path
         client_over.download(lease, over_dest)
     assert not over_dest.exists()
 
-    # 3. Mid-stream read error after writing partial bytes
     class BrokenStream:
         def __init__(self) -> None:
             self._calls = 0
@@ -218,7 +216,6 @@ def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path
         client_broken.download(lease, stream_dest)
     assert not stream_dest.exists()
 
-    # 4. Pre-open HTTP failure preserves any pre-existing destination file
     existing_dest = tmp_path / "existing.mov"
     existing_dest.write_bytes(b"keep")
 

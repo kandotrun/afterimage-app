@@ -44,8 +44,8 @@ def _open(request: Request, *, timeout: float) -> object:
 
 
 def _https_origin(url: str) -> tuple[str, str, int]:
-    parsed = urlparse(url)
     try:
+        parsed = urlparse(url)
         port = parsed.port
     except ValueError:
         raise ValueError("url_origin_invalid") from None
@@ -82,8 +82,8 @@ class WorkerClient:
             or any(ch in self._base_url for ch in ("?", "#", ";"))
         ):
             raise ValueError("api_base_url_invalid")
-        parsed_base = urlparse(self._base_url)
         try:
+            parsed_base = urlparse(self._base_url)
             self._api_origin = _https_origin(self._base_url)
         except ValueError:
             raise ValueError("api_base_url_invalid") from None
