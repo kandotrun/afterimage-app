@@ -28,12 +28,46 @@ export interface GeneratedDailySummary {
 }
 
 function configuredEndpoint(bindings: QwenSummaryBindings): URL {
-  const base = (bindings.QWENCLOUD_SUMMARY_BASE_URL || DEFAULT_QWEN_SUMMARY_BASE_URL).replace(/\/+$/, "");
-  const endpoint = new URL(`${base}/chat/completions`);
-  if (endpoint.protocol !== "https:" || endpoint.hostname !== QWEN_TOKEN_PLAN_HOST) {
+  const rawBase = bindings.QWENCLOUD_SUMMARY_BASE_URL?.trim() || DEFAULT_QWEN_SUMMARY_BASE_URL;
+  let baseUrl: URL;
+  try {
+    baseUrl = new URL(rawBase);
+  } catch {
     throw new Error("Qwen summary endpoint is invalid");
   }
-  return endpoint;
+  if (
+    baseUrl.protocol !== "https:"
+    || baseUrl.hostname !== QWEN_TOKEN_PLAN_HOST
+    || baseUrl.port !== ""
+    || baseUrl.username !== ""
+    || baseUrl.password !== ""
+    || baseUrl.search !== ""
+    || baseUrl.hash !== ""
+  ) {
+    throw new Error("Qwen summary endpoint is invalid");
+  }
+  const normalizedPath = baseUrl.pathname.replace(/\/+$/, "");
+  baseUrl.pathname = `${normalizedPath}/chat/completions`;
+  return baseUrl;
+}
+
+function isSingleOuterWrapper(text: string, opening: string, closing: string): boolean {
+  if (text.length < opening.length + closing.length) return false;
+  if (!text.startsWith(opening) || !text.endsWith(closing)) return false;
+  if (opening === closing) {
+    return text.indexOf(closing, opening.length) === text.length - closing.length;
+  }
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === opening) {
+      depth += 1;
+    } else if (ch === closing) {
+      depth -= 1;
+      if (depth === 0 && i < text.length - 1) return false;
+    }
+  }
+  return depth === 0;
 }
 
 function normalizeSummary(value: string): string {
@@ -49,7 +83,7 @@ function normalizeSummary(value: string): string {
 
   const wrappers: Array<[string, string]> = [["「", "」"], ["『", "』"], ['"', '"'], ["'", "'"]];
   for (const [opening, closing] of wrappers) {
-    if (summary.startsWith(opening) && summary.endsWith(closing)) {
+    if (isSingleOuterWrapper(summary, opening, closing)) {
       summary = summary.slice(opening.length, -closing.length).trim().replace(label, "");
       break;
     }

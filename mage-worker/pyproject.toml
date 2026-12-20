@@ -13,7 +13,7 @@ inference = [
   "accelerate>=1.10,<2",
   "numpy>=2.0,<3",
   "opencv-python-headless>=4.12,<5",
-  "pillow>=11,<13",
+  "pillow>=13,<14",
   "transformers>=5.7,<5.8",
 ]
 test = [
