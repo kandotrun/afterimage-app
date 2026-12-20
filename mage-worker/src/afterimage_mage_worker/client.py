@@ -1,5 +1,6 @@
 import json
-from http.client import HTTPMessage
+from contextlib import suppress
+from http.client import HTTPException, HTTPMessage
 from pathlib import Path
 import re
 from typing import BinaryIO, Iterator, Protocol
@@ -180,12 +181,12 @@ class WorkerClient:
             raise APIError("download_origin_invalid")
         request = Request(lease.media.url, headers={"User-Agent": _USER_AGENT}, method="GET")
         written = 0
-        opened_output = False
+        partial_output = False
         try:
             response = self._opener(request, timeout=self._timeout)
             with response:
                 with destination.open("wb") as output:
-                    opened_output = True
+                    partial_output = True
                     while True:
                         chunk = response.read(1024 * 1024)
                         if not chunk:
@@ -194,22 +195,18 @@ class WorkerClient:
                         if written > lease.asset.byte_size:
                             raise APIError("size_mismatch")
                         output.write(chunk)
-        except APIError:
-            if opened_output:
-                destination.unlink(missing_ok=True)
-            raise
+            if written != lease.asset.byte_size:
+                raise APIError("size_mismatch")
+            partial_output = False
         except HTTPError as error:
             error.close()
-            if opened_output:
-                destination.unlink(missing_ok=True)
             raise APIError("download_failed") from None
-        except (URLError, TimeoutError, OSError):
-            if opened_output:
-                destination.unlink(missing_ok=True)
+        except (HTTPException, URLError, TimeoutError, OSError):
             raise APIError("download_failed") from None
-        if written != lease.asset.byte_size:
-            destination.unlink(missing_ok=True)
-            raise APIError("size_mismatch")
+        finally:
+            if partial_output:
+                with suppress(OSError):
+                    destination.unlink(missing_ok=True)
 
     def submit_analysis(self, lease: JobLease, result: AnalysisResult) -> None:
         if lease.analysis is None:

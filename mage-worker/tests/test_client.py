@@ -1,7 +1,7 @@
 import io
 import json
 from dataclasses import replace
-from http.client import HTTPMessage
+from http.client import HTTPMessage, IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request
@@ -165,7 +165,7 @@ def test_client_rejects_base_url_with_query_fragment_params_or_control_chars(
         WorkerClient(base_url, token_path)
 
 
-def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path: Path) -> None:
+def test_download_removes_partial_file_on_size_mismatch(tmp_path: Path) -> None:
     token_path = tmp_path / "token"
     token_path.write_text(f"aft_worker_{'w' * 43}")
     lease = WorkerClient.parse_lease_payload(lease_payload())
@@ -190,6 +190,13 @@ def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path
         client_over.download(lease, over_dest)
     assert not over_dest.exists()
 
+
+@pytest.mark.parametrize("error", [OSError("connection reset"), IncompleteRead(b"c")])
+def test_download_removes_partial_file_on_stream_error(tmp_path: Path, error: Exception) -> None:
+    token_path = tmp_path / "token"
+    token_path.write_text(f"aft_worker_{'w' * 43}")
+    lease = WorkerClient.parse_lease_payload(lease_payload())
+
     class BrokenStream:
         def __init__(self) -> None:
             self._calls = 0
@@ -204,7 +211,7 @@ def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path
             self._calls += 1
             if self._calls == 1:
                 return b"ab"
-            raise OSError("connection reset")
+            raise error
 
     stream_dest = tmp_path / "broken.mov"
     client_broken = WorkerClient(
@@ -216,6 +223,11 @@ def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path
         client_broken.download(lease, stream_dest)
     assert not stream_dest.exists()
 
+
+def test_download_preserves_existing_file_on_open_error(tmp_path: Path) -> None:
+    token_path = tmp_path / "token"
+    token_path.write_text(f"aft_worker_{'w' * 43}")
+    lease = WorkerClient.parse_lease_payload(lease_payload())
     existing_dest = tmp_path / "existing.mov"
     existing_dest.write_bytes(b"keep")
 
@@ -226,3 +238,26 @@ def test_download_removes_partial_file_on_size_mismatch_or_stream_error(tmp_path
     with pytest.raises(APIError, match="download_failed"):
         client_http_err.download(lease, existing_dest)
     assert existing_dest.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("body", [b"four", b"six!!!"])
+def test_download_preserves_size_error_when_unlink_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    token_path = tmp_path / "token"
+    token_path.write_text(f"aft_worker_{'w' * 43}")
+    lease = WorkerClient.parse_lease_payload(lease_payload())
+    destination = tmp_path / "partial.mov"
+    client = WorkerClient(
+        "https://afterimage.example",
+        token_path,
+        opener=lambda _req, *, timeout: Response(body),
+    )
+
+    def deny_unlink(path: Path, *, missing_ok: bool = False) -> None:
+        assert path == destination
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "unlink", deny_unlink)
+    with pytest.raises(APIError, match="size_mismatch"):
+        client.download(lease, destination)
