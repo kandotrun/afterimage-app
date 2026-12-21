@@ -1,11 +1,13 @@
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
-from afterimage_mage_worker.contracts import AnalysisResult, ContractError, Segment
+from afterimage_mage_worker.contracts import AnalysisResult, ContractError, FailureCode, Segment
 from afterimage_mage_worker.runtime import (
     MageRuntime,
+    RuntimeFailure,
     analysis_prompt,
     analysis_retry_prompt,
     analysis_windows,
@@ -152,3 +154,85 @@ def test_ffmpeg_frame_and_clip_outputs(tmp_path: Path) -> None:
     runtime.clip(source, clip, 500, 1500)
     assert frame.stat().st_size > 0
     assert clip.stat().st_size > 0
+
+
+def test_process_does_not_deadlock_on_large_stderr_output() -> None:
+    runtime = MageRuntime()
+    runtime._process(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.stderr.write('x' * 200000); sys.stderr.flush()",
+        ],
+        timeout=2.0,
+    )
+
+
+def test_process_reaps_child_after_kill_on_cancel_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+
+    class StubProcess:
+        def __init__(self, *, still_stuck_after_kill: bool = False) -> None:
+            self.returncode: int | None = None
+            self.killed = False
+            self._still_stuck = still_stuck_after_kill
+
+        def poll(self) -> int | None:
+            return self.returncode
+
+        def terminate(self) -> None:
+            events.append("terminate")
+
+        def kill(self) -> None:
+            self.killed = True
+            events.append("kill")
+
+        def wait(self, timeout: float | None = None) -> int:
+            events.append(f"wait({timeout})")
+            if not self.killed or self._still_stuck:
+                raise subprocess.TimeoutExpired(cmd=["ffmpeg"], timeout=timeout or 0)
+            self.returncode = -9
+            return self.returncode
+
+    runtime = MageRuntime()
+
+    def fake_popen(*_args: object, **_kwargs: object) -> StubProcess:
+        runtime.cancel()
+        return StubProcess()
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    with pytest.raises(RuntimeFailure) as raised:
+        runtime._process(["ffmpeg"], timeout=5.0)
+    assert raised.value.code is FailureCode.CANCELLED
+    assert events == ["terminate", "wait(5)", "kill", "wait(5)"]
+
+    events.clear()
+    runtime.prepare()
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        lambda *_args, **_kwargs: (runtime.cancel(), StubProcess(still_stuck_after_kill=True))[1],
+    )
+    with pytest.raises(RuntimeFailure) as raised:
+        runtime._process(["ffmpeg"], timeout=5.0)
+    assert raised.value.code is FailureCode.CANCELLED
+    assert events == ["terminate", "wait(5)", "kill", "wait(5)"]
+
+
+def test_process_checks_cancelled_before_spawning(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected_popen(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("cancelled runtime must not spawn subprocess")
+
+    monkeypatch.setattr(subprocess, "Popen", unexpected_popen)
+    runtime = MageRuntime()
+    runtime.cancel()
+    with pytest.raises(RuntimeFailure) as raised:
+        runtime._process(["ffmpeg"], timeout=5.0)
+    assert raised.value.code is FailureCode.CANCELLED
+
+
+def test_process_maps_spawn_oserror_to_decode_failed() -> None:
+    runtime = MageRuntime()
+    with pytest.raises(RuntimeFailure) as raised:
+        runtime._process(["/nonexistent-afterimage-ffmpeg-binary"], timeout=1.0)
+    assert raised.value.code is FailureCode.DECODE_FAILED
