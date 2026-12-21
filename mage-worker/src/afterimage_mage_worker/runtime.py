@@ -1,6 +1,7 @@
 import json
 import math
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 import subprocess
 import threading
@@ -167,23 +168,30 @@ class MageRuntime:
             raise RuntimeFailure(FailureCode.CANCELLED)
 
     def _process(self, command: list[str], timeout: float) -> None:
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        self._check_cancelled()
+        try:
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as error:
+            raise RuntimeFailure(FailureCode.DECODE_FAILED) from error
         deadline = time.monotonic() + timeout
         while process.poll() is None:
             if self._cancelled.wait(0.25):
-                process.terminate()
+                with suppress(ProcessLookupError):
+                    process.terminate()
                 try:
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    process.kill()
+                    with suppress(ProcessLookupError):
+                        process.kill()
+                    process.wait()
                 raise RuntimeFailure(FailureCode.CANCELLED)
             if time.monotonic() >= deadline:
-                process.kill()
+                with suppress(ProcessLookupError):
+                    process.kill()
                 process.wait()
                 raise RuntimeFailure(FailureCode.DECODE_FAILED)
         if process.returncode != 0:
