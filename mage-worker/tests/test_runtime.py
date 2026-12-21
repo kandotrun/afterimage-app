@@ -172,7 +172,10 @@ def test_process_reaps_child_after_kill_on_cancel_timeout(monkeypatch: pytest.Mo
     events: list[str] = []
 
     class StubProcess:
-        returncode: int | None = None
+        def __init__(self, *, still_stuck_after_kill: bool = False) -> None:
+            self.returncode: int | None = None
+            self.killed = False
+            self._still_stuck = still_stuck_after_kill
 
         def poll(self) -> int | None:
             return self.returncode
@@ -181,13 +184,13 @@ def test_process_reaps_child_after_kill_on_cancel_timeout(monkeypatch: pytest.Mo
             events.append("terminate")
 
         def kill(self) -> None:
+            self.killed = True
             events.append("kill")
 
         def wait(self, timeout: float | None = None) -> int:
-            if timeout is not None:
-                events.append(f"wait({timeout})")
-                raise subprocess.TimeoutExpired(cmd=["ffmpeg"], timeout=timeout)
-            events.append("wait()")
+            events.append(f"wait({timeout})")
+            if not self.killed or self._still_stuck:
+                raise subprocess.TimeoutExpired(cmd=["ffmpeg"], timeout=timeout or 0)
             self.returncode = -9
             return self.returncode
 
@@ -201,7 +204,19 @@ def test_process_reaps_child_after_kill_on_cancel_timeout(monkeypatch: pytest.Mo
     with pytest.raises(RuntimeFailure) as raised:
         runtime._process(["ffmpeg"], timeout=5.0)
     assert raised.value.code is FailureCode.CANCELLED
-    assert events == ["terminate", "wait(5)", "kill", "wait()"]
+    assert events == ["terminate", "wait(5)", "kill", "wait(5)"]
+
+    events.clear()
+    runtime.prepare()
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        lambda *_args, **_kwargs: (runtime.cancel(), StubProcess(still_stuck_after_kill=True))[1],
+    )
+    with pytest.raises(RuntimeFailure) as raised:
+        runtime._process(["ffmpeg"], timeout=5.0)
+    assert raised.value.code is FailureCode.CANCELLED
+    assert events == ["terminate", "wait(5)", "kill", "wait(5)"]
 
 
 def test_process_checks_cancelled_before_spawning(monkeypatch: pytest.MonkeyPatch) -> None:

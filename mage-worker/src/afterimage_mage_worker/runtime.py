@@ -187,12 +187,14 @@ class MageRuntime:
                 except subprocess.TimeoutExpired:
                     with suppress(ProcessLookupError):
                         process.kill()
-                    process.wait()
+                    with suppress(subprocess.TimeoutExpired):
+                        process.wait(timeout=5)
                 raise RuntimeFailure(FailureCode.CANCELLED)
             if time.monotonic() >= deadline:
                 with suppress(ProcessLookupError):
                     process.kill()
-                process.wait()
+                with suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=5)
                 raise RuntimeFailure(FailureCode.DECODE_FAILED)
         if process.returncode != 0:
             raise RuntimeFailure(FailureCode.DECODE_FAILED)
