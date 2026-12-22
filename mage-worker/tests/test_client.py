@@ -1,7 +1,7 @@
 import io
 import json
 from dataclasses import replace
-from http.client import HTTPMessage, IncompleteRead
+from http.client import BadStatusLine, HTTPMessage, IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request
@@ -261,3 +261,56 @@ def test_download_preserves_size_error_when_unlink_fails(
     monkeypatch.setattr(Path, "unlink", deny_unlink)
     with pytest.raises(APIError, match="size_mismatch"):
         client.download(lease, destination)
+
+
+def test_api_request_maps_http_exception_to_network_error(tmp_path: Path) -> None:
+    token = f"aft_worker_{'w' * 43}"
+    token_path = tmp_path / "token"
+    token_path.write_text(token)
+
+    def fail_opener(_request: Request, *, timeout: float) -> Response:
+        raise BadStatusLine("malformed status line")
+
+    client = WorkerClient("https://afterimage.example", token_path, opener=fail_opener)
+    with pytest.raises(APIError, match="network_error") as raised:
+        client.lease("dgx-spark")
+    assert token not in str(raised.value)
+    assert "https://" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        IncompleteRead(b"{"),
+        OSError("connection reset"),
+        TimeoutError("read timed out"),
+    ],
+)
+def test_json_response_maps_read_network_errors_to_network_error(
+    tmp_path: Path,
+    error: Exception,
+) -> None:
+    token_path = tmp_path / "token"
+    token_path.write_text(f"aft_worker_{'w' * 43}")
+    closed = False
+
+    class BrokenJsonResponse:
+        def __enter__(self) -> "BrokenJsonResponse":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            nonlocal closed
+            closed = True
+
+        def read(self) -> bytes:
+            raise error
+
+    client = WorkerClient(
+        "https://afterimage.example",
+        token_path,
+        opener=lambda _req, *, timeout: BrokenJsonResponse(),
+    )
+    lease = WorkerClient.parse_lease_payload(lease_payload())
+    with pytest.raises(APIError, match="network_error"):
+        client.heartbeat(lease)
+    assert closed is True

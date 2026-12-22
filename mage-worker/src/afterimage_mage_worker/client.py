@@ -130,7 +130,7 @@ class WorkerClient:
             if allow_not_found and error.code == 404:
                 return None
             raise APIError(f"http_{error.code}") from None
-        except (URLError, TimeoutError, OSError):
+        except (HTTPException, URLError, TimeoutError, OSError):
             raise APIError("network_error") from None
 
     @staticmethod
@@ -139,6 +139,8 @@ class WorkerClient:
             with response:
                 body = response.read()
             return json.loads(body)
+        except (HTTPException, URLError, TimeoutError, OSError):
+            raise APIError("network_error") from None
         except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
             raise APIError("response_invalid") from None
 
