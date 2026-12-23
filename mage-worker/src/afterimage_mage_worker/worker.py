@@ -124,13 +124,17 @@ def run_one_job(
         failure_code = FailureCode.INFERENCE_FAILED
         client.upload_derivative(lease, output, "video/mp4")
     except RuntimeFailure as error:
-        if error.code != FailureCode.CANCELLED:
+        if error.code != FailureCode.CANCELLED and (
+            heartbeat is None or not heartbeat.cancelled.is_set()
+        ):
             _report_failure(client, lease, error.code)
     except APIError as error:
-        code = FailureCode.SIZE_MISMATCH if error.code == "size_mismatch" else failure_code
-        _report_failure(client, lease, code)
+        if heartbeat is None or not heartbeat.cancelled.is_set():
+            code = FailureCode.SIZE_MISMATCH if error.code == "size_mismatch" else failure_code
+            _report_failure(client, lease, code)
     except Exception:
-        _report_failure(client, lease, failure_code)
+        if heartbeat is None or not heartbeat.cancelled.is_set():
+            _report_failure(client, lease, failure_code)
     finally:
         if heartbeat is not None:
             heartbeat.stop()

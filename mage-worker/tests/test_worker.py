@@ -1,14 +1,25 @@
+from http.client import BadStatusLine, IncompleteRead
+import io
+import json
 from pathlib import Path
+import threading
+from urllib.error import HTTPError
+from urllib.request import Request
 
+import pytest
+
+from afterimage_mage_worker.client import APIError, WorkerClient
 from afterimage_mage_worker.contracts import (
     AnalysisResult,
     AnalysisSpec,
     Asset,
+    FailureCode,
     JobLease,
     MediaGrant,
     TimeRange,
 )
-from afterimage_mage_worker.worker import run_one_job
+from afterimage_mage_worker.runtime import RuntimeFailure
+from afterimage_mage_worker.worker import Heartbeat, run_one_job
 
 
 def analysis_lease() -> JobLease:
@@ -115,3 +126,117 @@ def test_worker_prepares_runtime_for_job_after_cancellation(tmp_path: Path) -> N
     run_one_job(client, runtime, analysis_lease(), tmp_path)
     assert client.submitted
     assert runtime.analyzed
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        APIError("download_failed"),
+        RuntimeFailure(FailureCode.DECODE_FAILED),
+        RuntimeError("unexpected crash"),
+    ],
+)
+def test_worker_skips_failure_report_after_heartbeat_loss(
+    tmp_path: Path,
+    error: Exception,
+) -> None:
+    cancelled = threading.Event()
+    heartbeats = 0
+
+    class TrackingRuntime(Runtime):
+        def cancel(self) -> None:
+            super().cancel()
+            cancelled.set()
+
+        def prepare(self) -> None:
+            super().prepare()
+            cancelled.clear()
+
+    class FailingAfterLossClient(Client):
+        def heartbeat(self, lease: JobLease) -> bool:
+            nonlocal heartbeats
+            heartbeats += 1
+            return heartbeats == 1
+
+        def download(self, lease: JobLease, destination: Path) -> None:
+            assert cancelled.wait(timeout=2.0)
+            raise error
+
+    client = FailingAfterLossClient()
+    runtime = TrackingRuntime()
+    run_one_job(client, runtime, analysis_lease(), tmp_path, heartbeat_interval=0.01)
+    assert runtime.cancelled
+    assert not client.failed
+    assert not client.submitted
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_worker_reports_failure_when_heartbeat_is_still_active(tmp_path: Path) -> None:
+    reported: list[FailureCode] = []
+
+    class FailingDownloadClient(Client):
+        def download(self, lease: JobLease, destination: Path) -> None:
+            raise APIError("download_failed")
+
+        def fail(self, job_id: str, lease_token: str, code: object) -> None:
+            super().fail(job_id, lease_token, code)
+            assert isinstance(code, FailureCode)
+            reported.append(code)
+
+    client = FailingDownloadClient()
+    runtime = Runtime()
+    run_one_job(client, runtime, analysis_lease(), tmp_path, heartbeat_interval=60)
+    assert reported == [FailureCode.DOWNLOAD_FAILED]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_heartbeat_survives_transient_http_and_read_errors(tmp_path: Path) -> None:
+    token_path = tmp_path / "token"
+    token_path.write_text(f"aft_worker_{'w' * 43}")
+    attempts = 0
+    cancelled = threading.Event()
+
+    class BrokenBody:
+        def __enter__(self) -> "BrokenBody":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            raise IncompleteRead(b"{")
+
+    class OkBody(io.BytesIO):
+        def __enter__(self) -> "OkBody":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            self.close()
+
+    def opener(request: Request, *, timeout: float) -> object:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise BadStatusLine("transient bad status line")
+        if attempts == 2:
+            return BrokenBody()
+        if attempts == 3:
+            return OkBody(json.dumps({"status": "leased"}).encode())
+        raise HTTPError(request.full_url, 404, "not found", {}, None)
+
+    class TrackingRuntime(Runtime):
+        def cancel(self) -> None:
+            super().cancel()
+            cancelled.set()
+
+    client = WorkerClient("https://afterimage.example", token_path, opener=opener)
+    runtime = TrackingRuntime()
+    heartbeat = Heartbeat(client, runtime, analysis_lease(), interval=0.01)
+    heartbeat.start()
+    try:
+        assert cancelled.wait(timeout=2.0)
+    finally:
+        heartbeat.stop()
+    assert attempts == 4
+    assert heartbeat.cancelled.is_set()
+    assert runtime.cancelled
